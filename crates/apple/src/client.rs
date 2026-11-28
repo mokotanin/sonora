@@ -47,6 +47,7 @@ const BEACON_BUILD: &str = "AppleMusic/1.0 Linux/0.0 model/Linux x86_64 build/26
 const BEACON_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:156.0) Gecko/20100101 Firefox/156.0";
 
 /// Container type 2 is a playlist, the surface a play from a playlist is reported from.
+const CONTAINER_RADIO: u8 = 1;
 const CONTAINER_PLAYLIST: u8 = 2;
 /// Container type 3 is an album: the surface a catalog play is reported from.
 const CONTAINER_ALBUM: u8 = 3;
@@ -146,9 +147,6 @@ const OWNER: &str = "You";
 
 /// How many station tracks one request may ask for. Apple refuses more than ten.
 const STATION: usize = 10;
-
-/// Apple identifies a listener's personal station with this catalog id prefix.
-const PERSONAL_STATION: &str = "ra.u-";
 
 /// How many of those requests make a queue worth having behind a track.
 const STATION_PULLS: usize = 3;
@@ -1185,14 +1183,6 @@ impl AppleClient {
         Ok((station, tracks))
     }
 
-    /// Fetches the listener's personal station using Apple's documented catalog filter.
-    async fn personal_station(&self) -> Result<Option<music::Station>> {
-        let path = format!("/catalog/{}/stations", self.storefront());
-        let body = self.get(&path, &[("filter[identity]", "personal")]).await?;
-        let answered: wire::Answer = wire::answer(&body);
-        Ok(answered.data.first().and_then(wire::station))
-    }
-
     /// The next stretch of a station. A station never ends, so this can be asked again as long
     /// as the queue needs filling.
     async fn station_tracks(&self, station: &str) -> Result<Vec<Track>> {
@@ -1579,7 +1569,12 @@ impl MusicApi for AppleClient {
     ///
     /// The field shape is read off music.apple.com's MusicKit rather than documented: the
     /// service silently drops a beacon missing the tokens and client identity it expects.
-    async fn report_play(&self, track_id: &str, playlist_id: Option<&str>) -> Result<()> {
+    async fn report_play(
+        &self,
+        track_id: &str,
+        playlist_id: Option<&str>,
+        station_id: Option<&str>,
+    ) -> Result<()> {
         if Self::is_mine(track_id) {
             return Ok(());
         }
@@ -1640,8 +1635,22 @@ impl MusicApi for AppleClient {
             "user-token": self.user_token.as_ref(),
             "utc-offset-in-seconds": 0,
         });
-        // The playlist a play came from wins over its album, which is reported only without one.
-        if let Some(ids) = self.playlist_container(playlist_id).await {
+        // A station source wins over the track's album so Apple records the radio as played.
+        if let Some(station) =
+            station_id.filter(|id| id.starts_with("ra.") || id.starts_with("st."))
+        {
+            item["container-type"] = serde_json::json!(CONTAINER_RADIO);
+            let mut ids = serde_json::json!({ "station-id": station });
+            if let Some(personalized_id) = station
+                .strip_prefix("ra.st.")
+                .or_else(|| station.strip_prefix("st."))
+                .and_then(|id| id.parse::<u64>().ok())
+            {
+                ids["station-personalized-id"] = serde_json::json!(personalized_id);
+            }
+            item["container-ids"] = ids;
+            item["feature-name"] = serde_json::json!("music_kit-integration");
+        } else if let Some(ids) = self.playlist_container(playlist_id).await {
             item["container-type"] = serde_json::json!(CONTAINER_PLAYLIST);
             item["container-ids"] = ids;
         } else if let Some(album) = album {
@@ -2253,21 +2262,12 @@ impl MusicApi for AppleClient {
         .await
     }
 
-    /// What Apple made for this listener: their recommendation groups, and the storefront
+    /// What Apple made for this listener: their recommendation groups and the storefront
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
-        let (body, station) = futures::join!(
-            self.get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS]),
-            self.personal_station()
-        );
-        let body = body?;
-        let station = match station {
-            Ok(station) => station,
-            Err(error) => {
-                log::warn!("apple: cannot load the personal station: {error:#}");
-                None
-            }
-        };
+        let body = self
+            .get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS])
+            .await?;
         let (mut sections, recents) = {
             let answered: wire::Answer = wire::answer(&body);
             let mut sections = Vec::new();
@@ -2287,6 +2287,7 @@ impl MusicApi for AppleClient {
                     .filter_map(|row| match row.kind.as_str() {
                         Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
                         Some("albums") => wire::album(row).map(GenreItem::Album),
+                        Some("stations") => wire::station(row).map(GenreItem::Station),
                         _ => None,
                     })
                     .collect();
@@ -2300,15 +2301,6 @@ impl MusicApi for AppleClient {
         };
         if sections.is_empty() {
             sections = self.charts(None).await.unwrap_or_default();
-        }
-        if let Some(station) = station {
-            sections.insert(
-                0,
-                GenreSection {
-                    title: "home-personal-station".to_owned(),
-                    items: vec![GenreItem::Station(station)],
-                },
-            );
         }
         // Apple's own recently played group is a cached ranking that lags real plays, so the live
         // list fills the Recently played shelf and leads Quick picks, and the group only stands
@@ -2425,14 +2417,14 @@ impl MusicApi for AppleClient {
         if Self::is_mine(track_id) {
             return Ok((Vec::new(), None));
         }
-        let personal = track_id.starts_with(PERSONAL_STATION);
+        let is_station = track_id.starts_with("ra.");
         let mut tracks = Vec::new();
         let station = match from {
             Some(station) => station.to_owned(),
             None => match self.playing_station(track_id) {
                 Some(station) => station,
                 None => {
-                    if personal {
+                    if is_station {
                         let station = track_id.to_owned();
                         tracks = self.station_tracks(&station).await?;
                         self.remember_station(track_id, &station);
@@ -2463,7 +2455,7 @@ impl MusicApi for AppleClient {
             None => false,
         });
         log::debug!("apple: station {station} gave {} tracks", tracks.len());
-        Ok((tracks, personal.then_some(station)))
+        Ok((tracks, is_station.then_some(station)))
     }
 }
 

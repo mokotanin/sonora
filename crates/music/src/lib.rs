@@ -262,9 +262,14 @@ pub trait MusicApi: Send + Sync {
     }
 
     /// Tells the provider a track has started playing, so the play counts on the provider's
-    /// own side. `playlist_id` names the playlist it came from, when there is one. A provider
+    /// own side. The optional ids name the playlist or radio station it came from. A provider
     /// that keeps no history keeps the default and makes no request.
-    async fn report_play(&self, _track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
+    async fn report_play(
+        &self,
+        _track_id: &str,
+        _playlist_id: Option<&str>,
+        _station_id: Option<&str>,
+    ) -> Result<()> {
         Ok(())
     }
 

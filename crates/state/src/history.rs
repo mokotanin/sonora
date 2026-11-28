@@ -612,14 +612,22 @@ impl History {
             return;
         };
         let track_id = track_id.to_owned();
-        let playlist_id = self
-            .playback
-            .read(cx)
-            .origin(cx)
+        let origin = self.playback.read(cx).origin(cx);
+        let playlist_id = origin
+            .as_ref()
             .filter(|origin| origin.whence == Whence::Playlist)
             .map(|origin| origin.id.clone());
+        let station_id = origin
+            .filter(|origin| {
+                origin.whence == Whence::Radio
+                    && (origin.id.starts_with("ra.") || origin.id.starts_with("st."))
+            })
+            .map(|origin| origin.id.clone());
         self.io.spawn(async move {
-            if let Err(error) = client.report_play(&track_id, playlist_id.as_deref()).await {
+            if let Err(error) = client
+                .report_play(&track_id, playlist_id.as_deref(), station_id.as_deref())
+                .await
+            {
                 log::warn!("history: cannot report the play to the provider: {error:#}");
             }
         });
