@@ -306,11 +306,20 @@ pub struct Genre {
     pub cover: Option<String>,
 }
 
+/// A station the provider can start playing as a continuous queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Station {
+    pub id: String,
+    pub name: String,
+    pub cover: Option<String>,
+}
+
 /// One card of a browse shelf. A provider's home and genre pages mix whatever the shelf holds,
-/// so a track or an artist sits beside albums and playlists in the same row.
+/// so a station, track or artist can sit beside albums and playlists in the same row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GenreItem {
     Playlist(Playlist),
+    Station(Station),
     Album(Album),
     Genre(Genre),
     Track(Track),
@@ -384,6 +393,7 @@ impl GenreDetail {
         let items = || self.sections.iter().flat_map(|section| &section.items);
         let album = items().find_map(|item| match item {
             GenreItem::Album(album) => album.cover.clone(),
+            GenreItem::Station(station) => station.cover.clone(),
             _ => None,
         });
         album.or_else(|| {

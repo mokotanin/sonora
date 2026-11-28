@@ -531,6 +531,7 @@ fn appended(feed: &mut HomeFeed, sections: Vec<GenreSection>) {
 fn shelf_key(item: &GenreItem) -> Option<String> {
     match item {
         GenreItem::Playlist(playlist) => Some(format!("playlist:{}", playlist.id)),
+        GenreItem::Station(station) => Some(format!("station:{}", station.id)),
         GenreItem::Album(album) => Some(format!("album:{}", album.id)),
         GenreItem::Genre(genre) => Some(format!("genre:{}", genre.id)),
         GenreItem::Track(track) => track.id.as_ref().map(|id| format!("track:{id}")),

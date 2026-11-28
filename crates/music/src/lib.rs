@@ -35,7 +35,7 @@ pub use models::{
     Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, ReleaseType, RomanizedText,
-    SavedArtist, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
+    SavedArtist, ScanReport, Station, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
     WritingSystem,
 };
 pub use redact::redact;

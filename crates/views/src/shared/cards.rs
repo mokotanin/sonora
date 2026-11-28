@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
 use i18n::t;
-use music::{Album, ArtistRef, Genre, GenreItem, Playlist, ReleaseType, SavedArtist, Track};
+use music::{
+    Album, ArtistRef, Genre, GenreItem, Playlist, ReleaseType, SavedArtist, Station, Track,
+};
 use router::{Destination, navigate};
 use state::{Origin, Playback, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Text, Theme};
@@ -118,6 +120,37 @@ pub(crate) fn playlist_card(
         .when_some(pin, Pinnable::pin)
 }
 
+/// A station card starts or pauses its continuous queue.
+pub(crate) fn station_card(
+    id: impl Into<ElementId>,
+    station: &Station,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
+    let origin = Origin::radio(station.id.clone()).named(station.name.clone());
+    let played = origin.clone();
+    let warmed_origin = origin.clone();
+    let playing = playback.read(cx).engaged(&origin, cx);
+    let toggled = playback.clone();
+    let warmed = playback.clone();
+    let pressed = playback.clone();
+
+    Card::new(id, SharedString::from(station.name.clone()))
+        .aria_description(t!("kind-station"))
+        .cover(station.cover.clone())
+        .weight(FontWeight::SEMIBOLD)
+        .meta(t!("kind-station"))
+        .play(playing, move |_, _, cx| {
+            toggled.update(cx, |playback, cx| playback.toggle_origin(&played, cx));
+        })
+        .warm(move |_, cx| {
+            warmed.update(cx, |playback, cx| playback.warm_origin(&warmed_origin, cx))
+        })
+        .press(move |_, _, cx| {
+            pressed.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+        })
+}
+
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
 /// for one with no picture of its own, which a shelf on Home lists without any.
 fn library_cover(id: &str, cx: &App) -> Option<String> {
@@ -196,6 +229,7 @@ pub(crate) fn item_card(
         GenreItem::Playlist(playlist) => playlist_card(id, playlist, playback, cx)
             .aria_description(playlist_meta(playlist))
             .meta(playlist_meta(playlist)),
+        GenreItem::Station(station) => station_card(id, station, playback, cx),
         GenreItem::Artist(artist) => artist_card(id, artist, playback, cx),
         GenreItem::Genre(genre) => genre_card(id, genre),
         GenreItem::Track(track) => {
@@ -340,6 +374,13 @@ pub(crate) fn listed(
                 playlist_meta(playlist),
             ]))
             .meta(tagged(t!("kind-playlist"), playlist_meta(playlist), &theme)),
+        GenreItem::Station(station) => card
+            .aria_description(spoken_caption([t!("kind-station")]))
+            .meta(tagged(
+                t!("kind-station"),
+                SharedString::from(station.name.clone()),
+                &theme,
+            )),
         _ => card,
     }
 }

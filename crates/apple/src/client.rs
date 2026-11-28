@@ -147,6 +147,9 @@ const OWNER: &str = "You";
 /// How many station tracks one request may ask for. Apple refuses more than ten.
 const STATION: usize = 10;
 
+/// Apple identifies a listener's personal station with this catalog id prefix.
+const PERSONAL_STATION: &str = "ra.u-";
+
 /// How many of those requests make a queue worth having behind a track.
 const STATION_PULLS: usize = 3;
 
@@ -1144,7 +1147,7 @@ impl AppleClient {
         matches!(letters.next(), Some('i' | 'l' | 'r' | 'p')) && letters.next() == Some('.')
     }
 
-    /// Builds the station a track seeds and reads its first tracks.
+    /// Builds the station a song seeds and reads its first tracks.
     ///
     /// This is what the web player's autoplay calls, and the only way Apple hands out the
     /// contents of a station: `/songs/{id}/station` names one but lists nothing. The artists
@@ -1171,7 +1174,7 @@ impl AppleClient {
             .station
             .id
             .as_str()
-            .context("apple built no station for that track")?
+            .context("apple built no station for that seed")?
             .to_owned();
         let tracks = answered
             .results
@@ -1180,6 +1183,14 @@ impl AppleClient {
             .filter_map(|row| wire::song(row, &self.root_genre))
             .collect();
         Ok((station, tracks))
+    }
+
+    /// Fetches the listener's personal station using Apple's documented catalog filter.
+    async fn personal_station(&self) -> Result<Option<music::Station>> {
+        let path = format!("/catalog/{}/stations", self.storefront());
+        let body = self.get(&path, &[("filter[identity]", "personal")]).await?;
+        let answered: wire::Answer = wire::answer(&body);
+        Ok(answered.data.first().and_then(wire::station))
     }
 
     /// The next stretch of a station. A station never ends, so this can be asked again as long
@@ -2245,10 +2256,19 @@ impl MusicApi for AppleClient {
     /// What Apple made for this listener: their recommendation groups, and the storefront
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
+        let (body, station) = futures::join!(
+            self.get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS]),
+            self.personal_station()
+        );
+        let body = body?;
+        let station = match station {
+            Ok(station) => station,
+            Err(error) => {
+                log::warn!("apple: cannot load the personal station: {error:#}");
+                None
+            }
+        };
         let (mut sections, recents) = {
-            let body = self
-                .get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS])
-                .await?;
             let answered: wire::Answer = wire::answer(&body);
             let mut sections = Vec::new();
             let mut recents = Vec::new();
@@ -2280,6 +2300,15 @@ impl MusicApi for AppleClient {
         };
         if sections.is_empty() {
             sections = self.charts(None).await.unwrap_or_default();
+        }
+        if let Some(station) = station {
+            sections.insert(
+                0,
+                GenreSection {
+                    title: "home-personal-station".to_owned(),
+                    items: vec![GenreItem::Station(station)],
+                },
+            );
         }
         // Apple's own recently played group is a cached ranking that lags real plays, so the live
         // list fills the Recently played shelf and leads Quick picks, and the group only stands
@@ -2381,29 +2410,41 @@ impl MusicApi for AppleClient {
             .find_map(|row| wire::album(row)?.cover))
     }
 
-    /// The station a track seeds, as a queue's worth of tracks.
+    /// The station a track seeds, or a personal station, as a queue of tracks.
     ///
     /// Asked again for the same track, this carries on through the station it already built
-    /// rather than starting another, so a queue that keeps being extended stays one station.
+    /// rather than starting another. A personal station also returns its continuation so the
+    /// queue can keep playing it.
     /// Apple hands out ten tracks a time, and repeats are dropped because a station is free to
     /// come back to a song this queue already holds.
     async fn track_radio(
         &self,
         track_id: &str,
-        _from: Option<&str>,
+        from: Option<&str>,
     ) -> Result<(Vec<Track>, Option<String>)> {
         if Self::is_mine(track_id) {
             return Ok((Vec::new(), None));
         }
+        let personal = track_id.starts_with(PERSONAL_STATION);
         let mut tracks = Vec::new();
-        let station = match self.playing_station(track_id) {
-            Some(station) => station,
-            None => {
-                let (station, first) = self.seed_station(track_id).await?;
-                self.remember_station(track_id, &station);
-                tracks = first;
-                station
-            }
+        let station = match from {
+            Some(station) => station.to_owned(),
+            None => match self.playing_station(track_id) {
+                Some(station) => station,
+                None => {
+                    if personal {
+                        let station = track_id.to_owned();
+                        tracks = self.station_tracks(&station).await?;
+                        self.remember_station(track_id, &station);
+                        station
+                    } else {
+                        let (station, first) = self.seed_station(track_id).await?;
+                        self.remember_station(track_id, &station);
+                        tracks = first;
+                        station
+                    }
+                }
+            },
         };
         for _ in 0..STATION_PULLS {
             if tracks.len() >= STATION * STATION_PULLS {
@@ -2422,7 +2463,7 @@ impl MusicApi for AppleClient {
             None => false,
         });
         log::debug!("apple: station {station} gave {} tracks", tracks.len());
-        Ok((tracks, None))
+        Ok((tracks, personal.then_some(station)))
     }
 }
 

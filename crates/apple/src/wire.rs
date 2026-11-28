@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, PinTarget, PinTargetKind, Playlist, ReleaseType,
-    SavedArtist, Track, calendar,
+    SavedArtist, Station as MusicStation, Track, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -1055,6 +1055,17 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
         track_count: value.relationships.tracks.rows().len() as u32,
         modified_at: moment(attributes.last_modified_date.as_str()),
         read_only: false,
+    })
+}
+
+/// The listener's personal station from the catalog.
+pub fn station(value: &Resource) -> Option<MusicStation> {
+    let id = value.id.as_str()?;
+    let attributes = value.attributes.as_ref()?;
+    Some(MusicStation {
+        id: id.to_owned(),
+        name: text(&attributes.name)?,
+        cover: artwork(attributes, ART),
     })
 }
 

@@ -43,6 +43,7 @@ impl Item {
         match item {
             GenreItem::Album(album) => Some(Self::Album(album.clone())),
             GenreItem::Playlist(playlist) => Some(Self::Playlist(playlist.clone())),
+            GenreItem::Station(_) => None,
             GenreItem::Artist(artist) => Some(Self::Artist(artist.clone())),
             GenreItem::Track(track) => Some(Self::Track(track.clone())),
             GenreItem::Genre(_) => None,
