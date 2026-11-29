@@ -96,6 +96,7 @@ artist-appears-on = Apparaît sur
 album-also-like = Vous aimerez peut-être aussi
 album-tab-artists = Artistes
 album-label = ℗ { $label }
+album-disc = Disque { $number }
 
 # user profile page
 user-eyebrow = Profil
